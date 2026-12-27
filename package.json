@@ -1,0 +1,39 @@
+{
+  "name": "old-hands",
+  "version": "0.1.0",
+  "description": "Let Claude see, click and type on an Intel or older Mac. An open alternative to Skydive and Freefall that asks before it sends, deletes or shares.",
+  "type": "module",
+  "bin": {
+    "old-hands": "src/server.mjs"
+  },
+  "scripts": {
+    "setup": "sh scripts/setup.sh",
+    "test": "node --test test/*.test.mjs",
+    "build": "sh scripts/build-mac.sh",
+    "try": "node src/server.mjs --fake"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "os": [
+    "darwin",
+    "linux"
+  ],
+  "license": "MIT",
+  "keywords": [
+    "mcp",
+    "mcp-server",
+    "macos",
+    "intel-mac",
+    "computer-use",
+    "claude",
+    "claude-code",
+    "accessibility",
+    "voice",
+    "automation",
+    "skydive-alternative",
+    "freefall-alternative"
+  ],
+  "private": true,
+  "homepage": "https://github.com/Hidden-Octopus/old-hands"
+}

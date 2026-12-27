@@ -1,0 +1,27 @@
+name: Test
+on:
+  push: { branches: [main] }
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  rules:
+    name: Safety tests, Node ${{ matrix.node }}
+    runs-on: ubuntu-latest
+    strategy:
+      matrix: { node: [18, 24] }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '${{ matrix.node }}' }
+      - run: npm test
+  mac:
+    name: Build the helper on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix: { os: [macos-15-intel, macos-latest] }
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm run setup
