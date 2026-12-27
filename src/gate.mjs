@@ -11,15 +11,15 @@
 // The word lists are English. On a Mac in another language, add your own words
 // with extraSendWords and extraMoneyWords in the settings file.
 
-const SEND = ['send', 'submit', 'post', 'publish', 'reply', 'reply all', 'tweet', 'share', 'invite',
-  'delete', 'remove', 'trash', 'bin', 'erase', 'discard', "don't save", 'empty', 'clear', 'archive all', 'unsubscribe',
-  'cancel subscription', 'transfer', 'approve', 'accept', 'agree', 'decline', 'sign', 'merge', 'deploy', 'install',
-  'uninstall', 'grant', 'allow', 'revoke', 'reset', 'restore', 'overwrite', 'replace', 'save changes', 'apply',
+const SEND = ['send', 'submit', 'post', 'publish', 'public', 'reply', 'reply all', 'tweet', 'share', 'invite',
+  'delete', 'remove', 'trash', 'erase', 'discard', "don't save", 'empty trash', 'empty bin', 'move to bin', 'clear all', 'clear history',
+  'clear data', 'archive all', 'unsubscribe', 'cancel subscription', 'transfer', 'approve', 'accept', 'agree', 'decline', 'sign', 'merge',
+  'deploy', 'install', 'uninstall', 'grant', 'allow', 'revoke', 'reset', 'restore', 'overwrite', 'replace', 'apply now',
   'confirm', 'ok', 'yes', 'block', 'disable', 'turn off', 'log out', 'sign out', 'force quit', 'close account', 'deactivate', 'shut down', 'restart',
-  'format', 'upload', 'call', 'go live'];
+  'upload', 'call', 'go live'];
 
 // Buttons that hand over your details. A link with the same words only opens a page.
-const JOIN = ['join', 'register', 'rsvp', 'notify me', 'keep me posted', 'get updates'];
+const JOIN = ['join', 'sign up', 'register', 'rsvp', 'notify me', 'keep me posted', 'get updates'];
 
 const MONEY = ['pay', 'payment', 'buy', 'purchase', 'checkout', 'check out', 'place order', 'order now',
   'complete order', 'donate', 'subscribe', 'upgrade', 'tip', 'add funds', 'top up', 'book now', 'reserve now',
@@ -57,6 +57,9 @@ function hits(text, words) {
   const t = ` ${clean(text)} `;
   return words.map(clean).filter(w => w && t.includes(NO_SPACES.test(w) ? w : ` ${w} `));
 }
+
+// "Sign in" only opens a page. What gets typed there has its own rules.
+const HARMLESS_WORDS = /\bsign in\b/g;
 
 const hasPrice = s => /[$€£¥]\s?\d|\d\s?([€£¥]|(usd|eur|gbp|dollars?|euros?|pounds?)\b)/i.test(String(s ?? ''));
 
@@ -124,21 +127,39 @@ function isSecretField(el) {
 
 const isSearchBox = el => isTextBox(el) && /\b(search|find|filter|url|address bar|web address|address and search)\b|AXSearchField/i.test(`${nameOf(el)} ${el.role} ${el.subrole || ''}`);
 
+// Tabs and the menu bar only show you something, whatever they are called.
+const SHOWS = /^AX(TabButton|MenuBarItem)$/;
+const PRESSABLE = /^AX(Button|MenuItem|MenuButton|PopUpButton|CheckBox|RadioButton|Switch|DisclosureTriangle)$/;
+const SHORT = 5; // words. A button drawn by a web page can look like plain text, but its name is short.
+
+// What the thing itself is called, without what is around it.
+const ownName = el => clean(el?.title || el?.description || el?.value || el?.help);
+
 // --- The rules ---
 
 // Pressing a button, with the mouse or with the keyboard.
 function judgePress(el, said, app, { send, money, careful }) {
-  const real = nameOf(el);
-  const both = `${real} · ${said}`;
-  if (hasPrice(real) || hits(both, money).length) return { level: 'yours', reason: 'this spends money, so the person presses it' };
-  if (appIn(app, careful)) return { level: 'ask', reason: `${app} can change your Mac` };
+  const inCareful = appIn(app, careful);
+  if (!inCareful && (SHOWS.test(el?.role || '') || SHOWS.test(el?.subrole || ''))) return { level: 'go', reason: 'only shows something' };
   const isLink = el?.role === 'AXLink' || el?.parentRole === 'AXLink';
-  const words = hits(both, isLink ? send : [...send, ...JOIN]);
+  const isButton = PRESSABLE.test(el?.role || '') || PRESSABLE.test(el?.parentRole || '');
+  // A whole email in a list, or a headline, is not a button because it has the word "send" in it.
+  const justText = canRead(el) && !isButton && ownName(el).split(' ').length > SHORT;
+  const real = justText ? '' : nameOf(el);
+  const both = `${real} · ${said}`;
+  if ((!isLink && hasPrice(real)) || hits(both, money).length) return { level: 'yours', reason: 'this spends money, so the person presses it' };
+  if (inCareful) return { level: 'ask', reason: `${app} can change your Mac` };
+  // A link mostly opens a page, so it only counts when it starts with one of the words, like "Delete" or "Share this".
+  const starts = s => send.filter(w => clean(w) && `${clean(s).replace(HARMLESS_WORDS, '')} `.startsWith(`${clean(w)} `));
+  const words = isLink ? [...(justText ? [] : starts(ownName(el))), ...starts(said)] : hits(clean(both).replace(HARMLESS_WORDS, ''), [...send, ...JOIN]);
   if (words.length) return { level: 'ask', reason: `it says "${words[0]}"` };
   // Never take the assistant's word for a button macOS can't read.
   if (!canRead(el)) return { level: 'ask', unread: true, reason: 'macOS gives no name for what is there' };
   return { level: 'go', reason: 'an ordinary click' };
 }
+
+// In a big text box outside chat apps, new lines are typed as Shift-Return. That makes a line and doesn't send.
+export const softLines = a => a.focused?.role === 'AXTextArea' && !appIn(a.app, CHAT_APPS);
 
 function judgeTyping(a, said, { careful, writing }) {
   if (a.secure || isSecretField(a.focused) || hits(`${said} ${nameOf(a.focused)}`, SECRET).length) {
@@ -148,7 +169,7 @@ function judgeTyping(a, said, { careful, writing }) {
   if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(text)) return { level: 'never', reason: 'the text has hidden control characters in it' };
   if (appIn(a.app, careful)) return { level: 'ask', reason: `${a.app} can change your Mac` };
   if (appIn(a.app, writing)) return { level: 'go', reason: 'writing' };
-  if (/[\r\n]/.test(text)) return { level: 'ask', reason: 'a new line can send or submit here' };
+  if (/[\r\n]/.test(text) && !softLines(a)) return { level: 'ask', reason: 'a new line can send or submit here' };
   if (/\t/.test(text)) return { level: 'ask', reason: 'a tab can move to another box or button' };
   // Outside a text box, plain letters are often shortcuts: "#" deletes an email in Gmail.
   if (!isTextBox(a.focused)) return { level: 'ask', reason: 'no text box seems to have the keyboard' };
@@ -181,9 +202,33 @@ function judgeKey(a, said, lists) {
   return { level: 'go', reason: 'a plain key' };
 }
 
+// --- One yes for a whole job ---
+// The person sees the list of buttons and keys on one card. Each is then good once, by its real name, in that app.
+
+function judgeJob({ allow }, lists) {
+  const no = reason => ({ level: 'never', reason });
+  for (const { app, button, keys } of allow) {
+    if (!!button === !!keys) return no('each line needs either a button or keys');
+    if (appIn(appName(app), lists.blocked) || appIn(appName(app), lists.careful)) return no(`${app} always asks for each thing, so it can't be part of a job`);
+    if (keys && !comboName(keys)) return no(`"${keys}" is not one key with optional cmd, alt, ctrl or shift`);
+    if (button && !clean(button)) return no('a button needs its name');
+    if (button && (hasPrice(button) || hits(button, lists.money).length)) return no('money is always the person\'s own press');
+  }
+  return { level: 'ask', reason: 'one yes covers these' };
+}
+
+/** Does this line of an agreed job cover this action? Only an exact, real name counts. */
+export function covers({ app, button, keys }, a, verdict) {
+  if (verdict.level !== 'ask' || verdict.unread || norm(appName(app)) !== norm(a.app)) return false;
+  if (a.action === 'click') return !!button && ownName(a.element) === clean(button);
+  if (a.action === 'key') return !!keys && comboName(keys) === comboName(a.keys);
+  return false;
+}
+
 /**
  * @param {object} a
- *  a.action   'look' | 'point' | 'click' | 'type' | 'key' | 'scroll' | 'open'
+ *  a.action   'look' | 'point' | 'click' | 'type' | 'key' | 'scroll' | 'open' | 'job'
+ *  a.allow    for a job: [{ app, button } or { app, keys }]
  *  a.what     what the AI says it is acting on, e.g. "Send button"
  *  a.text     text to type
  *  a.keys     key combo, e.g. "cmd+return"
@@ -214,9 +259,9 @@ export function decide(a) {
       const name = appName(a.what);
       if (!name || /^-|\//.test(name)) return { level: 'never', reason: 'an app is opened by its name, not by a path' };
       if (appIn(name, lists.blocked)) return { level: 'blocked', reason: `${name} is off limits` };
-      if (appIn(name, lists.careful)) return { level: 'ask', reason: `${name} can change your Mac` };
-      return { level: 'go', reason: 'opening an app' };
+      return { level: 'go', reason: 'opening an app' }; // what happens inside a careful app still asks
     }
+    case 'job': return judgeJob(a, lists);
     case 'click': return judgePress(a.element, said, a.app, lists);
     case 'type': return judgeTyping(a, said, lists);
     case 'key': return judgeKey(a, said, lists);
@@ -226,6 +271,10 @@ export function decide(a) {
 
 // Short words for the card the person sees. Says so when only the assistant's word is known.
 export function cardText(a, verdict) {
+  if (a.action === 'job') {
+    const lines = a.allow.map(l => `•  ${l.button ? `"${l.button.slice(0, 60)}"` : `the ${comboName(l.keys)} key`} in ${appName(l.app)}`);
+    return { title: `${String(a.what).slice(0, 100)}?`, detail: `One yes covers the whole job. It may press these, once each:\n${lines.join('\n')}\n\nAnything else that sends or deletes still asks.` };
+  }
   const where = a.app ? ` in ${a.app}` : '';
   const why = `Asking because ${verdict.reason}.`;
   if (a.action === 'click' && verdict.unread) return { title: `Click where the pointer is${where}?`, detail: `Old Hands can't read this one. The assistant calls it "${String(a.what || 'nothing').slice(0, 80)}". Check it before you say yes.` };

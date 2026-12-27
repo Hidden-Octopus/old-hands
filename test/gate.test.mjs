@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { decide, comboName } from '../src/gate.mjs';
+import { decide, comboName, covers } from '../src/gate.mjs';
 
 const lvl = a => decide(a).level;
 const btn = title => ({ role: 'AXButton', title });
@@ -79,7 +79,8 @@ test('risky combos ask, plain keys go', () => {
 test('careful apps ask for everything that changes something', () => {
   assert.equal(lvl({ action: 'click', app: 'Terminal', element: btn('Shell'), what: 'menu' }), 'ask');
   assert.equal(lvl({ action: 'type', text: 'ls', app: 'Terminal', focused: {} }), 'ask');
-  assert.equal(lvl({ action: 'open', what: 'System Settings', app: 'Finder' }), 'ask');
+  assert.equal(lvl({ action: 'open', what: 'System Settings', app: 'Finder' }), 'go'); // opening is fine, clicking inside asks
+  assert.equal(lvl({ action: 'click', app: 'System Settings', element: { role: 'AXRadioButton', subrole: 'AXTabButton', title: 'General' }, what: 'tab' }), 'ask');
   assert.equal(lvl({ action: 'open', what: 'Safari', app: 'Finder' }), 'go');
   assert.equal(lvl({ action: 'open', what: 'Bitwarden', app: 'Finder' }), 'blocked');
 });
@@ -123,7 +124,9 @@ test('the keyboard cannot press a button the mouse may not', () => {
 
 test('typing cannot press Return or Tab unnoticed', () => {
   const box = { role: 'AXTextArea' };
-  assert.equal(lvl({ action: 'type', text: 'hi\n', app: 'Safari', focused: box }), 'ask');
+  assert.equal(lvl({ action: 'type', text: 'hi\nthere', app: 'Safari', focused: box }), 'go'); // typed as Shift-Return
+  assert.equal(lvl({ action: 'type', text: 'hi\n', app: 'Slack', focused: box }), 'ask');
+  assert.equal(lvl({ action: 'type', text: 'hi\n', app: 'Safari', focused: { role: 'AXTextField' } }), 'ask');
   assert.equal(lvl({ action: 'type', text: '\t ', app: 'Safari', focused: box }), 'ask');
   assert.equal(lvl({ action: 'type', text: '#', app: 'Safari', focused: { role: 'AXWebArea' } }), 'ask');
   assert.equal(lvl({ action: 'type', text: 'a\x1bb', app: 'Notes', focused: box }), 'never');
@@ -133,7 +136,7 @@ test('typing cannot press Return or Tab unnoticed', () => {
 });
 
 test('an app is opened by name only', () => {
-  assert.equal(lvl({ action: 'open', what: 'Terminal.app' }), 'ask');
+  assert.equal(lvl({ action: 'open', what: 'Terminal.app' }), 'go');
   assert.equal(lvl({ action: 'open', what: '1Password.app' }), 'blocked');
   assert.equal(lvl({ action: 'open', what: '/Applications/Utilities/Terminal.app' }), 'never');
 });
@@ -142,4 +145,44 @@ test('extra words work in any language', () => {
   const config = { extraSendWords: ['отправить', '送信', 'Löschen'] };
   for (const t of ['Отправить', '送信する', 'Löschen']) assert.equal(lvl({ action: 'click', app: 'Safari', element: btn(t), what: 'x', config }), 'ask', t);
   assert.equal(lvl({ action: 'click', app: 'Safari', element: btn('Открыть'), what: 'x', config }), 'go');
+});
+
+test('moving around never asks', () => {
+  const click = (element, app = 'Safari') => lvl({ action: 'click', app, element, what: 'x' });
+  for (const title of ['Delete my account - Help', 'Checkout', 'Send feedback', 'Plans from $20'])
+    assert.equal(click({ role: 'AXRadioButton', subrole: 'AXTabButton', title }), 'go', title);
+  assert.equal(click({ role: 'AXMenuBarItem', title: 'Share' }), 'go');
+  for (const t of ['Format', 'Apply', 'Clear', 'Sign in', 'Save changes']) assert.equal(click(btn(t)), 'go', t);
+  for (const t of ['Read the post about invites', 'Our reply policy', 'Blue shirt $20', 'Sign in']) assert.equal(click({ role: 'AXLink', title: t }), 'go', t);
+  // An email in a list, not a button.
+  assert.equal(click({ role: 'AXStaticText', value: 'Sam: could you please send me the invoice for $40' }), 'go');
+});
+
+test('what does harm still asks, however it is drawn', () => {
+  const click = element => lvl({ action: 'click', app: 'Safari', element, what: 'x' });
+  for (const t of ['Make this repository public', 'Change to public', 'Clear history', 'Sign up', 'Sign', 'I understand, please go ahead and delete all of my files']) assert.equal(click(btn(t)), 'ask', t);
+  for (const t of ['Delete', 'Share this page', 'Unsubscribe']) assert.equal(click({ role: 'AXLink', title: t }), 'ask', t);
+  assert.equal(click({ role: 'AXLink', title: 'Buy now' }), 'yours');
+  assert.equal(click({ role: 'AXStaticText', value: 'Send' }), 'ask');
+  assert.equal(click({ role: 'AXStaticText', value: 'Yes, I want to delete all of it', parentRole: 'AXButton' }), 'ask');
+  assert.equal(lvl({ action: 'click', app: 'Safari', element: { role: 'AXLink', title: 'Go' }, what: 'Publish the page' }), 'ask');
+});
+
+test('a job covers only the exact button, in that app', () => {
+  const does = (line, a) => covers(line, a, decide(a));
+  const send = { action: 'click', app: 'Mail', element: btn('Send'), what: 'x' };
+  assert.equal(does({ app: 'mail', button: 'send' }, send), true);
+  assert.equal(does({ app: 'Safari', button: 'Send' }, send), false);
+  assert.equal(does({ app: 'Mail', button: 'Send' }, { ...send, element: btn('Send to everyone') }), false);
+  assert.equal(does({ app: 'Mail', button: 'Send' }, { ...send, element: btn(''), what: 'Send' }), false); // macOS gave no name
+  assert.equal(does({ app: 'Safari', button: 'Pay now' }, { ...send, app: 'Safari', element: btn('Pay now') }), false);
+  assert.equal(does({ app: 'Messages', keys: 'Return' }, { action: 'key', keys: 'return', app: 'Messages', focused: { role: 'AXTextArea' } }), true);
+  assert.equal(does({ app: 'Messages', keys: 'return' }, { action: 'key', keys: 'cmd+delete', app: 'Messages' }), false);
+});
+
+test('some things can never be part of a job', () => {
+  const job = l => lvl({ action: 'job', what: 'x', allow: [l] });
+  assert.equal(job({ app: 'Mail', button: 'Send' }), 'ask');
+  for (const l of [{ app: 'Terminal', keys: 'return' }, { app: 'Claude', button: 'Allow' }, { app: '1Password', button: 'Share' }, { app: 'Safari', button: 'Buy now' },
+    { app: 'Safari', button: 'Pay $5' }, { app: 'Mail' }, { app: 'Mail', button: 'Send', keys: 'return' }, { app: 'Mail', keys: 'down+return' }, { app: 'Mail', button: ' ' }]) assert.equal(job(l), 'never', JSON.stringify(l));
 });

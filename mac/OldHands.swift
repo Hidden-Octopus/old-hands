@@ -294,7 +294,58 @@ func askForNames(_ app: NSRunningApplication?) {
 func elementAt(x: CGFloat, y: CGFloat) -> [String: Any]? {
   var el: AXUIElement?
   guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(x), Float(y), &el) == .success, let e = el else { return nil }
-  return describe(e)
+  guard let d = describe(e) else { return nil }
+  if hasName(e) || !["AXGroup", "AXUnknown", "AXSplitGroup"].contains(d["role"] as? String ?? "") { return d }
+  let p = CGPoint(x: x, y: y)
+  return (nameInside(e, p) ?? tabBeside(e, p)).flatMap(describe) ?? d
+}
+
+// Browsers can put an empty box over their row of tabs, so the tab is beside the box, not in it. Only a real tab
+// counts here, and never inside a web page, where an empty box over a button may be hiding something.
+func tabBeside(_ box: AXUIElement, _ p: CGPoint) -> AXUIElement? {
+  var up: [AXUIElement] = [], at = box
+  while up.count < 40 {
+    var v: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(at, kAXParentAttribute as CFString, &v) == .success, let next = v else { break }
+    at = next as! AXUIElement
+    if attr(at, kAXRoleAttribute) == "AXWebArea" { return nil }
+    up.append(at)
+  }
+  for e in up.prefix(3) {
+    if let found = nameInside(e, p) { return attr(found, kAXSubroleAttribute) == "AXTabButton" ? found : nil }
+  }
+  return nil
+}
+
+func hasName(_ e: AXUIElement) -> Bool {
+  [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute, kAXHelpAttribute].contains { attr(e, $0) != nil }
+}
+
+// Some apps answer with an empty box around the real thing: browsers do it for their tabs. So look inside the box
+// for what is at that point. Two different answers, or too much to look through, count as no answer.
+func nameInside(_ box: AXUIElement, _ p: CGPoint) -> AXUIElement? {
+  let presses: Set<String> = ["AXButton", "AXRadioButton", "AXCheckBox", "AXMenuItem", "AXMenuButton", "AXPopUpButton", "AXLink"]
+  let end = Date().addingTimeInterval(0.4)
+  var left = 400, gaveUp = false
+  func role(_ e: AXUIElement) -> String { attr(e, kAXRoleAttribute) ?? "" }
+  func find(_ e: AXUIElement, _ depth: Int) -> [AXUIElement] {
+    var v: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(e, kAXChildrenAttribute as CFString, &v) == .success, let kids = v as? [AXUIElement] else { return [] }
+    var found: [AXUIElement] = []
+    for k in kids {
+      left -= 1
+      if left < 0 || depth > 20 || Date() > end { gaveUp = true; return [] }
+      var f: CFTypeRef?, r = CGRect.zero
+      guard AXUIElementCopyAttributeValue(k, "AXFrame" as CFString, &f) == .success, let fv = f, AXValueGetValue(fv as! AXValue, .cgRect, &r), r.contains(p) else { continue }
+      let below = find(k, depth + 1)
+      if presses.contains(role(k)) && hasName(k) && !below.contains(where: { presses.contains(role($0)) }) { found.append(k) }
+      else if !below.isEmpty { found += below }
+      else if hasName(k) { found.append(k) }
+    }
+    return found
+  }
+  let found = find(box, 0)
+  return !gaveUp && found.count == 1 ? found[0] : nil
 }
 
 func focusedElement() -> [String: Any]? {
@@ -351,11 +402,12 @@ func click(x: CGFloat, y: CGFloat, count: Int, right: Bool, after wait: Double) 
   }
 }
 
-func typeText(_ text: String) throws {
+// `soft` types new lines as Shift-Return, which makes a line in places where Return alone would send.
+func typeText(_ text: String, soft: Bool) throws {
   let lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: CharacterSet(charactersIn: "\r\n"))
   let size = max(1, min(16, text.utf16.count / 24)) // short text flows in letter by letter, long text in bigger pieces
   for (n, line) in lines.enumerated() {
-    if n > 0 { try checkStop(); pressKey(code: 36, flags: []); usleep(12_000) }
+    if n > 0 { try checkStop(); pressKey(code: 36, flags: soft ? .maskShift : []); usleep(12_000) }
     let units = Array(line.utf16)
     var i = 0
     while i < units.count {
@@ -640,7 +692,8 @@ func handle(_ req: [String: Any]) {
     case "type":
       if IsSecureEventInputEnabled() { fail("a password box has the keyboard"); return }
       let text = req["text"] as? String ?? ""
-      try act { try typeText(text) }
+      let soft = req["soft"] as? Bool ?? false
+      try act { try typeText(text, soft: soft) }
     case "key":
       let (code, flags) = try parse(req["keys"] as? String ?? "")
       try act { pressKey(code: code, flags: flags) }

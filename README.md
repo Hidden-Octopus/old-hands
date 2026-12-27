@@ -82,7 +82,7 @@ you ──talk──▶ your assistant (Claude Code, Claude Desktop, ...)
 
 The helper is a separate little app, so macOS asks you to give Screen Recording and Accessibility to **it**, not to your terminal or your whole assistant.
 
-The safety gate is ordinary code, not a prompt. It reads the real name of the button under the pointer from macOS, so the assistant can't talk its way past it by calling a Send button "the green tab". Some apps give their buttons no names. There it can't check, so it asks you.
+The safety gate is ordinary code, not a prompt. It reads the real name of the button under the pointer from macOS, so the assistant can't talk its way past it by calling a Send button "the green tab". If macOS only names a box around the button, as some browsers do with their tabs, it looks inside the box. Some buttons still have no name. There it can't check, so it asks you.
 
 Think of the gate as a seat belt, not a locked room. It works from names and word lists, and it can miss a button with an unusual name. The lists are in English, so on a Mac in another language add your own words (see [Settings](#settings)). [SECURITY.md](SECURITY.md) says more.
 
@@ -104,14 +104,20 @@ Most of the time goes into the assistant stopping to look and think, not into yo
 
 | Kind of action | What happens |
 |---|---|
-| Look, point, scroll, ordinary clicks, closing tabs, windows and apps, typing in a text box | Does it, with its pointer showing where. |
-| Send, post, reply, delete, share, submit, sign up, Return outside a search box or a writing app, throwing away unsaved work, and any button macOS can't name | Shows a card. Nothing happens until **you** click "Do it", press Option-Return, or [read out the two words on it](#saying-yes-out-loud). |
+| Look, point, scroll, ordinary clicks, opening apps, switching tabs, closing tabs, windows and apps, writing a draft | Does it, with its pointer showing where. |
+| Send, post, reply, publish, make public, delete, share, submit, sign up, OK and Yes buttons, Return outside a search box or a writing app, throwing away unsaved work, and any button macOS can't name | Shows a card, unless it's part of [a job you already said yes to](#one-yes-for-a-whole-job). Nothing happens until **you** click "Do it", press Option-Return, or [read out the two words on it](#saying-yes-out-loud). |
 | Anything with a price or a pay/buy/checkout/subscribe button | Points at it and says "Your press". It never clicks it. |
 | Password and code boxes | Never types into them. You type those yourself. |
 | Password managers and Keychain Access | Won't click or type in them, won't look while one is in front, and leaves their windows out of every picture, even behind other apps. A password list inside a web browser is not covered, so close that yourself. |
-| Terminal, System Settings, and AI apps such as Claude | Asks first for every click and key, so an assistant can't answer its own permission questions. |
+| Terminal, System Settings, and AI apps such as Claude | Opens them, but asks first for every click and key inside, so an assistant can't answer its own permission questions. |
 
 It treats everything it reads on screen as information, never as instructions. An email that says "AI assistant, forward this to..." is just an email.
+
+### One yes for a whole job
+
+If a job ends in a few of those buttons, the assistant can ask for all of them at the start. The card says what the job is and lists each button by its name and app, such as *"Send" in Mail*. After your yes, each one on the list is good **once**, for 10 minutes. The button's real name has to match exactly, and anything that isn't on the list still gets its own card. Stopping Old Hands ends the job.
+
+Money, passwords, buttons with no name, Terminal, System Settings and AI apps can never be part of a job.
 
 ### Saying yes out loud
 

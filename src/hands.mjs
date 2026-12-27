@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { decide, cardText, label, comboName, appName, BLOCKED_APPS } from './gate.mjs';
+import { decide, covers, softLines, cardText, label, comboName, appName, BLOCKED_APPS } from './gate.mjs';
 import { loadConfig } from './config.mjs';
 import { checkArgs } from './tools.mjs';
 import { newWords, hear } from './voice.mjs';
@@ -25,6 +25,7 @@ const STOPPED = 'Stopped by the person. Do nothing until they start Old Hands ag
 const PAUSED = 'Paused, because the person used the mouse or keyboard. Ask them before going on, then call resume.';
 const CANCELLED = 'Cancelled, so nothing was done.';
 const WAITING = 'A card is on the screen, waiting for the person. Nothing is done yet. Tell them what it is for and ask them to press Do it, or to read out the two words on the card. Then call answer with exactly what they said.';
+const JOB_MINUTES = 10; // how long one yes for a whole job lasts
 const VOICE_WAIT = 6000; // how long to wait for a press before handing the talking back to the assistant
 
 export class Hands {
@@ -33,6 +34,7 @@ export class Hands {
     this.shot = null;    // size and scale of the latest picture
     this.recent = [];    // last actions, for status
     this.open = null;    // the card that is waiting, when a spoken yes is allowed
+    this.job = null;     // what the person agreed to for this job: { left: [...], until }
     this.times = [];     // when they happened, for the speed limit
   }
 
@@ -121,7 +123,7 @@ export class Hands {
 
   async #one(name, args, signal) {
     const st = await this.#state();
-    if (st.stopped) return text(STOPPED);
+    if (st.stopped) { this.job = null; return text(STOPPED); }
     if (name === 'status') {
       const { mode, paused, frontApp } = st;
       return text(JSON.stringify({ mode, paused, frontApp, ...(this.cfg.problem && { problem: this.cfg.problem }), recent: this.recent.slice(-5) }, null, 1));
@@ -138,6 +140,12 @@ export class Hands {
     if (name === 'open_app') {
       const a = { action: 'open', what: appName(args.name), app: st.frontApp, config: this.cfg };
       return this.#run(a, decide(a), st, signal, () => this.helper.openApp(a.what));
+    }
+
+    if (name === 'start_job') {
+      this.job = null; // a new job ends the last one
+      const a = { action: 'job', what: args.plan, allow: args.allow, app: '', config: this.cfg };
+      return this.#run(a, decide(a), st, signal, () => { this.job = { left: [...args.allow], until: Date.now() + JOB_MINUTES * 60_000 }; });
     }
 
     const action = name === 'press' ? 'key' : name;
@@ -159,10 +167,15 @@ export class Hands {
       const front = decide({ action: 'look', app: st.frontApp, config: this.cfg });
       if (front.level === 'blocked') verdict = front;
     }
+    // Part of a job the person already said yes to. Used up here, so it is good once.
+    if (this.job && Date.now() > this.job.until) this.job = null;
+    const i = st.mode === 'ask' && this.job ? this.job.left.findIndex(l => covers(l, a, verdict)) : -1;
+    if (i >= 0) { this.job.left.splice(i, 1); verdict = { level: 'go', reason: 'part of the job the person said yes to', job: true }; }
+
     const act = () => this.helper.request(action, {
       click: { ...at, count: args.double ? 2 : 1, button: args.right ? 'right' : 'left' },
       scroll: { ...at, direction: args.direction, amount: Math.max(1, Math.min(10, Math.round(args.amount ?? 3))) },
-      type: { text: args.text },
+      type: { text: args.text, soft: action === 'type' && softLines(a) },
       key: { keys: comboName(args.keys) },
     }[action]);
     return this.#run(a, verdict, st, signal, action === 'type' ? () => this.#andSeeItArrive(act, a) : act, at);
@@ -204,9 +217,9 @@ export class Hands {
   // Follows the gate's verdict. Only the last lines act.
   async #run(a, verdict, st, signal, act, at = null) {
     const { level, reason } = verdict;
-    const verb = a.action === 'key' ? 'press' : a.action;
+    const verb = { key: 'press', job: 'start the job' }[a.action] || a.action;
     const log = (result, extra) => this.#write({
-      at: new Date().toISOString(), action: a.action, what: a.what || '', app: a.app, level,
+      at: new Date().toISOString(), action: a.action, what: a.what || '', app: a.app, level, ...(verdict.job && { ok: 'job' }),
       ...(a.action === 'type' && { typed: `${a.text.length} characters` }), // never the words
       ...(a.action === 'key' && { keys: comboName(a.keys) }), ...extra, result,
     });
@@ -295,7 +308,7 @@ export class Hands {
 
   // The person said yes to one thing. Make sure that thing is still what gets the click or the keys.
   async #stillTheSame(a, st, at) {
-    if (a.action === 'open') return true;
+    if (a.action === 'open' || a.action === 'job') return true;
     const key = el => JSON.stringify(el ? [el.app, el.role, el.subrole, el.title, el.description] : null);
     for (let i = 0; i < 15; i++) { // the app behind the card needs a moment to come back
       const now = (await this.helper.request(at ? 'elementAt' : 'focused', at || {})).element;
