@@ -17,6 +17,7 @@ export class MacHelper {
   #sock = null; #server = null; #starting = null;
   #buf = ''; #next = 1; #waiting = new Map();
   #offBy = ''; // why the person ended it, if they did
+  onStopped = () => {};
 
   constructor({ mode = 'practice', pointerName = 'Old Hands', pointerImage = '' } = {}) {
     this.opts = { mode, pointerName, pointerImage };
@@ -39,6 +40,16 @@ export class MacHelper {
   }
 
   close() { this.#sock?.end(); this.#server?.close(); }
+
+  /** True once the person stopped it with Esc twice or from the menu bar. */
+  get off() { return Boolean(this.#offBy); }
+
+  /** Slides the pointer off the edge of the screen. Never starts a helper just for that. */
+  async tuckAway() {
+    if (!this.#sock) return;
+    const { screen } = await this.request('state');
+    if (this.#sock) await this.request('point', { x: screen.w + 200, y: screen.h + 200, label: '' });
+  }
 
   async #start() {
     // Starting a fresh helper would undo the person's stop, so don't.
@@ -83,7 +94,7 @@ export class MacHelper {
   }
 
   #got(msg) {
-    if (msg.event) { this.#offBy = { stopped: 'stopped', quit: 'quit', resumed: '' }[msg.event] ?? this.#offBy; return; }
+    if (msg.event) { this.#offBy = { stopped: 'stopped', quit: 'quit', resumed: '' }[msg.event] ?? this.#offBy; if (msg.event === 'stopped') this.onStopped(); return; }
     const w = this.#waiting.get(msg.id);
     if (!w) return;
     this.#waiting.delete(msg.id);
@@ -99,6 +110,7 @@ export class FakeHelper {
     this.focusedEl = { role: 'AXTextField', title: 'Address and search' };
     this.openApps = ['Safari']; // apps with a window open, for the "left out of the picture" test
     this.done = []; this.cards = []; this.confirmAnswer = false;
+    this.off = false; this.onStopped = () => {};
   }
 
   async request(cmd, a = {}) {
@@ -132,6 +144,8 @@ export class FakeHelper {
   }
 
   async openApp(name) { this.state.frontApp = name; this.done.push({ cmd: 'open', name }); }
+
+  async tuckAway() { this.done.push({ cmd: 'tuckAway' }); }
 
   close() {}
 }

@@ -104,7 +104,7 @@ Most of the time goes into the assistant stopping to look and think, not into yo
 
 | Kind of action | What happens |
 |---|---|
-| Look, point, scroll, ordinary clicks, opening apps, switching tabs, closing tabs, windows and apps, writing a draft | Does it, with its pointer showing where. |
+| Look, point, scroll, ordinary clicks, opening apps, switching tabs, closing tabs, windows and apps, writing a draft | Does it, with its pointer showing where. The pointer leaves the screen by itself about 20 seconds after the last action. |
 | Send, post, reply, publish, make public, delete, share, submit, sign up, OK and Yes buttons, Return outside a search box or a writing app, throwing away unsaved work, and any button macOS can't name | Shows a card, unless it's part of [a job you already said yes to](#one-yes-for-a-whole-job). Nothing happens until **you** click "Do it", press Option-Return, or [read out the two words on it](#saying-yes-out-loud). |
 | Anything with a price or a pay/buy/checkout/subscribe button | Points at it and says "Your press". It never clicks it. |
 | Password and code boxes | Never types into them. You type those yourself. |

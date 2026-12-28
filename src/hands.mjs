@@ -25,6 +25,8 @@ const STOPPED = 'Stopped by the person. Do nothing until they start Old Hands ag
 const PAUSED = 'Paused, because the person used the mouse or keyboard. Ask them before going on, then call resume.';
 const CANCELLED = 'Cancelled, so nothing was done.';
 const WAITING = 'A card is on the screen, waiting for the person. Nothing is done yet. Tell them what it is for and ask them to press Do it, or to read out the two words on the card. Then call answer with exactly what they said.';
+// How long the pointer stays after the last action: it is only on the screen while there is something to see.
+const LEAVE = { stopped: 3000, worked: 20_000, showing: 120_000 };
 const JOB_MINUTES = 10; // how long one yes for a whole job lasts
 const VOICE_WAIT = 6000; // how long to wait for a press before handing the talking back to the assistant
 
@@ -36,10 +38,19 @@ export class Hands {
     this.open = null;    // the card that is waiting, when a spoken yes is allowed
     this.job = null;     // what the person agreed to for this job: { left: [...], until }
     this.times = [];     // when they happened, for the speed limit
+    this.showing = false; // the pointer is on something for the person to see or press
+    this.leaving = null; // the timer that takes the pointer away
+    helper.onStopped = () => this.#leaveSoon();
   }
 
   /** Runs one tool. `signal` aborts when the AI app cancels the call. */
-  async call(name, args = {}, { signal } = {}) {
+  async call(name, args, { signal } = {}) {
+    clearTimeout(this.leaving);
+    try { return await this.#oneCall(name, args, signal); }
+    finally { if (!this.open || this.open.over) this.#leaveSoon(); } // while a card is open, the pointer shows what it is about
+  }
+
+  async #oneCall(name, args = {}, signal) {
     const wrong = checkArgs(name, args);
     if (wrong) return { ...text(`Not done: ${wrong}.`), isError: true };
     if (name === 'answer' && !this.cfg.voiceYes) return { ...text('Not done: saying yes out loud is turned off.'), isError: true };
@@ -133,6 +144,7 @@ export class Hands {
     if (name === 'look') return this.#look(st);
     if (this.#tooFast()) return text(`Slow down: more than ${this.cfg.maxActionsPerMinute} actions in a minute. Check in with the person.`);
 
+    this.showing = name === 'point';
     if (name === 'point') {
       await this.helper.request('point', { ...this.#toScreen(args.x, args.y), label: (args.label || '').slice(0, 60) });
       return text('Pointing.');
@@ -229,6 +241,7 @@ export class Hands {
     if (level === 'never') { log('refused'); return text(`Refused: ${reason}.`); }
     if (level === 'yours') {
       await show('Your press');
+      this.showing = true;
       log('pointed for the person');
       return text(`Not done: ${reason}. ${at ? 'The pointer is on it. ' : ''}Tell the person it's ready for them.`);
     }
@@ -251,7 +264,7 @@ export class Hands {
     open.result = this.#ask(card, signal)
       .then(answer => finish(open.said && answer.how === 'cancelled' ? { yes: open.said === 'yes', how: 'said out loud' } : answer))
       .catch(e => ({ ...text(`Error: ${e.message}`), isError: true }))
-      .finally(() => { open.over = true; });
+      .finally(() => { open.over = true; this.#leaveSoon(); });
     return this.#waitFor(open);
   }
 
@@ -319,6 +332,14 @@ export class Hands {
   }
 
   // --- Small helpers ---
+
+  // Without this the pointer would sit where the last action left it.
+  #leaveSoon() {
+    clearTimeout(this.leaving);
+    const after = { ...LEAVE, ...this.cfg.leaveMs }[this.helper.off ? 'stopped' : this.showing ? 'showing' : 'worked'];
+    this.leaving = setTimeout(() => { this.helper.tuckAway().catch(() => {}); }, after);
+    this.leaving.unref();
+  }
 
   #state() { return this.helper.request('state'); }
 
